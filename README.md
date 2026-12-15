@@ -17,7 +17,8 @@ This project deploys a **Minecraft Bedrock server** on AWS using Terraform.
 It sets up:
 - An EC2 instance running `itzg/minecraft-bedrock-server` in Docker  
 - An Elastic IP for a stable address  
-- A security group allowing UDP 19132 (Bedrock)  
+- A security group for Bedrock's **NetherNet** transport: TCP 19132 (connection
+  handshake) + a UDP gameplay range (`19140-19155`), plus legacy UDP 19132  
 - Automatic **hourly backups** of world data to S3  
 - DNS mapping so players can connect via `minecraft.debney.net`  
 - Gameplay tuned through Terraform variables (game rules like keepInventory
@@ -50,7 +51,7 @@ When complete, outputs will include:
 
 ```
 server_ip     = "X.X.X.X"
-connect_hint  = "Add Server -> Address: minecraft.debney.net  Port: 19132 (UDP)"
+connect_hint  = "Add Server -> Address: minecraft.debney.net  Port: 19132"
 ```
 
 ---
@@ -148,6 +149,50 @@ sudo /opt/bedrock/set-version.sh 1.26.70.3
 
 When the kids' app later updates, bump both `bedrock_version` and the live
 server with the same helper.
+
+---
+
+## Networking: NetherNet ports (fixing "Terracotta" / "Door")
+
+Bedrock **26.60** replaced the old **RakNet** transport with **NetherNet**
+(a WebRTC-based system). This changed how clients connect, and a server set up
+for the old UDP-19132 world will reject modern clients. The symptoms:
+
+- **"Terracotta"** (can't establish a connection at all): the client can't
+  reach the **TCP 19132** signaling port.
+- **"Door"** (connects, then "having trouble establishing a connection"): the
+  handshake worked but the **gameplay UDP** path is blocked or mis-advertised.
+
+NetherNet needs **three** things, all handled by this repo's Terraform and the
+helper scripts:
+
+1. **TCP 19132** open + published — the connection handshake (not UDP).
+2. **A UDP gameplay range** open + published (`var.server_udp_ports`, default
+   `19140-19155`) — NetherNet uses one UDP port per player. The range must have
+   at least `max_players` ports.
+3. **`server-udp-ports` pinned with the public IP** — set via the
+   `SERVER_UDP_PORTS` env var as `<ELASTIC_IP>:<range>:<range>`. Behind AWS NAT
+   and Docker, the server otherwise advertises an address clients can't reach.
+
+The itzg image must be recent enough (≈2026.11+) to honor `SERVER_UDP_PORTS`;
+`user_data` runs `docker pull` on every rebuild, and the helper scripts that
+recreate the container (`set-version.sh`, `set-cheats.sh`,
+`reset-world.sh --seed`) also set these ports. If you ever recreate the
+container by hand, include:
+
+```bash
+-p 19132:19132/tcp -p 19140-19155:19140-19155/udp \
+-e SERVER_UDP_PORTS="<ELASTIC_IP>:19140-19155:19140-19155"
+```
+
+Quick server-side health check (over SSM):
+
+```bash
+# TCP 19132 should be LISTEN; server-udp-ports should show the EIP + range
+PID=$(sudo docker inspect -f '{{.State.Pid}}' bedrock)
+sudo nsenter -t "$PID" -n ss -tlnp | grep 19132
+sudo grep server-udp-ports /opt/bedrock/server.properties
+```
 
 ---
 

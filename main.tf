@@ -41,13 +41,41 @@ resource "aws_route_table_association" "public_assoc" {
 
 resource "aws_security_group" "bedrock_sg" {
   name        = "bedrock-sg"
-  description = "Allow Bedrock UDP 19132"
+  description = "Allow Bedrock NetherNet (TCP 19132 + UDP gameplay range)"
   vpc_id      = aws_vpc.main.id
 
+  # NetherNet (Bedrock 26.60+) connection handshake runs over TCP on the server
+  # port. Without this, modern clients fail with "Terracotta" / can't connect.
   dynamic "ingress" {
     for_each = var.allowed_ingress_cidr
     content {
-      description = "Bedrock UDP"
+      description = "Bedrock NetherNet signaling (TCP)"
+      from_port   = 19132
+      to_port     = 19132
+      protocol    = "tcp"
+      cidr_blocks = [ingress.value]
+    }
+  }
+
+  # NetherNet gameplay: one UDP port per player from this range. Without this,
+  # clients complete the handshake then fail with "Door" (no gameplay path).
+  dynamic "ingress" {
+    for_each = var.allowed_ingress_cidr
+    content {
+      description = "Bedrock NetherNet gameplay (UDP range)"
+      from_port   = tonumber(split("-", var.server_udp_ports)[0])
+      to_port     = tonumber(split("-", var.server_udp_ports)[1])
+      protocol    = "udp"
+      cidr_blocks = [ingress.value]
+    }
+  }
+
+  # Legacy RakNet / LAN discovery on UDP 19132. Unused by NetherNet clients but
+  # harmless; kept for older clients and same-subnet LAN discovery.
+  dynamic "ingress" {
+    for_each = var.allowed_ingress_cidr
+    content {
+      description = "Bedrock legacy/LAN (UDP)"
       from_port   = 19132
       to_port     = 19132
       protocol    = "udp"
@@ -167,8 +195,14 @@ locals {
     # /proc. That needs: -i and -t so stdin is a PTY the command can be written
     # to, and CAP_SYS_PTRACE so it can resolve the process (Docker drops that
     # capability by default, which otherwise makes send-command fail).
+    # NetherNet (Bedrock 26.60+) ports: TCP 19132 for the signaling handshake
+    # and a UDP range for gameplay (one port per player). SERVER_UDP_PORTS pins
+    # that range AND advertises the Elastic IP, so players behind NAT/Docker can
+    # reach the gameplay sockets. The itzg image must be recent enough to honor
+    # SERVER_UDP_PORTS (the `docker pull` above fetches the current image).
     docker run -d -it --cap-add=SYS_PTRACE --name=bedrock \
-      -p 19132:19132/udp \
+      -p 19132:19132/tcp \
+      -p ${var.server_udp_ports}:${var.server_udp_ports}/udp \
       -v /opt/bedrock:/data \
       --restart=always \
       -e EULA=${var.eula ? "TRUE" : "FALSE"} \
@@ -182,6 +216,7 @@ locals {
       -e MAX_PLAYERS=${var.max_players} \
       -e ALLOW_CHEATS=${var.allow_cheats} \
       -e DEFAULT_PLAYER_PERMISSION_LEVEL="${var.default_player_permission_level}" \
+      -e SERVER_UDP_PORTS="${aws_eip.bedrock_eip.public_ip}:${var.server_udp_ports}:${var.server_udp_ports}" \
       itzg/minecraft-bedrock-server:latest
 
     # World game rules are not server.properties values, so apply them via the
@@ -248,9 +283,17 @@ resource "aws_instance" "bedrock" {
   tags = { Name = "bedrock-server" }
 }
 
+# The Elastic IP is allocated independently of the instance (no `instance`
+# attribute) and attached via a separate association. This lets user_data
+# reference the EIP's public_ip (for SERVER_UDP_PORTS) without creating a
+# dependency cycle between the instance and the EIP.
 resource "aws_eip" "bedrock_eip" {
-  instance = aws_instance.bedrock.id
-  domain   = "vpc"
+  domain = "vpc"
+}
+
+resource "aws_eip_association" "bedrock_eip_assoc" {
+  instance_id   = aws_instance.bedrock.id
+  allocation_id = aws_eip.bedrock_eip.id
 }
 
 ############################################

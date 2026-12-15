@@ -23,6 +23,17 @@ variable "enable_ipv6" {
   default = false
 }
 
+# NetherNet (Bedrock 26.60+) gameplay UDP port range. Modern clients connect
+# over TCP on the server port (19132) for the handshake, then use ONE UDP port
+# per player from this range for gameplay. Must contain at least max_players
+# ports. This range is opened in the security group, published by the container,
+# and pinned via server-udp-ports (prefixed with the public IP) so players
+# behind NAT can be reached. Keep in sync with the helper scripts.
+variable "server_udp_ports" {
+  type    = string
+  default = "19140-19155"
+}
+
 # Gameplay
 variable "eula" {
   type    = bool
