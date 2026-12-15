@@ -55,7 +55,7 @@ variable "level_seed" {
 # running world with scripts/set-version.sh. Client "26.62" -> "1.26.62.1".
 variable "bedrock_version" {
   type    = string
-  default = "1.26.62.1"
+  default = "1.26.70.3"
 }
 
 # Enables cheats/commands for the world (server.properties allow-cheats). When

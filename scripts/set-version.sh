@@ -4,13 +4,13 @@
 # recreates the container (preserving its other settings); the world data on the
 # mounted volume is left untouched.
 #
-#   sudo /opt/bedrock/set-version.sh 1.26.60.6
+#   sudo /opt/bedrock/set-version.sh 1.26.70.3
 #   sudo /opt/bedrock/set-version.sh LATEST
 #
 # Bedrock requires the server and client to be on matching versions. If players
-# get "InitialConnection-149", the server is AHEAD of their app: pin it to the
-# version their Minecraft title screen shows. Client "26.60" -> use 1.26.60.6
-# (the matching server build; the newer 1.26.61.1 breaks 26.60 clients).
+# get "InitialConnection-149", the server and client are out of step: pin the
+# server to the build that matches the version their Minecraft title screen
+# shows. Client "26.70" (Deep Freeze, protocol 2259) -> use 1.26.70.3.
 #
 set -euo pipefail
 
